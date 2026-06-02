@@ -15,8 +15,8 @@ from numpy.ma.core import indices
 from pathlib import Path
 
 # Where to find the input files
-input_directory = '../SensingFiles2/'
-output_directory = '../GeneratedOutput2/'
+input_directory = '../SensingFiles/KMI_2/'
+output_directory = '../GeneratedOutput/KMI_2/'
 file_extenstion = '.csv'
 #Look at https://geo.irceline.be/sos/api/v1/timeseries/ to get updated IDs for the sensors
 # File from sensors to be parsed
@@ -24,7 +24,7 @@ filename = "sensordata_2026_01_26.csv"
 #filename = "sensordata2_2025_12_31.csv"
 
 targets = ['Ozon_value(mV)', 'NO2_value(mV)', 'PM10.0_AVG_PPM', 'PM1.0_AVG_PPM', 'PM2.5_AVG_PPM', 'CO2(ppm)', 
-           'BME68X_PRES(hPa)', 'BME68X_HUM(%RH)', 'BME68X_TEMP(*C)', 'BME68X_VOC(kOhm)', 'Lux']
+           'BME68X_PRES(hPa)', 'BME68X_HUM(%RH)', 'BME68X_TEMP(*C)', 'BME68X_VOC(kOhm)', 'Lux', 'UVA', 'UVB', 'UVC']
 UTC_MINIMAL = 1735686000 # corresponds to 2025-01-01-00:00:00
 #uncomment the right station below to get the right pollutants
 #uccle
@@ -121,7 +121,7 @@ def recover_time(output_directory, file, df):
                 df.loc[i,'TIME_SEC'] = df.loc[i+1,'TIME_SEC']-median_inc
         else:
             neg_incr_found = False
-            # print("Timestamps are now incremental")
+            print("Timestamps are now incremental")
         df['TIME_SEC_STEP'] = df['TIME_SEC'].diff()
         df.loc[0, 'TIME_SEC_STEP'] = 0
         df['TIME_SEC_STEP'] = df['TIME_SEC_STEP'].astype(int)
@@ -135,47 +135,80 @@ def recover_time(output_directory, file, df):
         if start_index>0:
             for i in range(start_index,-1,-1): 
                 df.loc[i,'UTC']=df.loc[i+1,'UTC'] - df.loc[i,'TIME_SEC_STEP']
-    # print("First missing times from GPS have been corrected")
+    print("First missing times from GPS have been corrected")
 
-    #iterate to correct the UTC timestamps as long as negative deltas are found
-    neg_delta_found = True
-    while neg_delta_found:
-        # compute UTC time differences
-        df['UTC_STEP'] = df['UTC'].diff()
-        # replace the NaNs with 0
-        indices_ = numpy.where(df['UTC_STEP'].isna())[0]
-        df.loc[indices_, 'UTC_STEP'] = 99999
-        df['UTC_STEP'] = df['UTC_STEP'].astype('int64')
-        # search for timestep discrepancies
-        # first search where time evolution is lower than  0, we cannot backwards in time
-        indices_ = numpy.where(df['UTC_STEP'] < 1)[0]
-        if len(indices_) == 0:
-            neg_delta_found = False
-        else:
-            # correct these times based on the df['TIME_SEC_STEP']
-            for n in indices_:
-                df.loc[n, 'UTC'] = df.loc[n - 1, 'UTC'].astype('int64') + df.loc[n, 'TIME_SEC_STEP'].astype('int64')
-    # store_file(output_directory, 'Neg_delta corrected', df)
+    # max_iter = 200
+    # iter_count = 0
 
-    pos_delta_found = True
-    while pos_delta_found:
-        # compute UTC time differences
-        df['UTC_STEP'] = df['UTC'].diff()
-        # replace the NaNs with 0
-        indices_ = numpy.where(df['UTC_STEP'].isna())[0]
-        df.loc[indices_, 'UTC_STEP'] = 0
-        df['UTC_STEP'] = df['UTC_STEP'].astype('int64')
-        # search for timestep discrepancies
-        # first search where time evolution is lower than  0, we cannot backwards in time
-        indices_ = numpy.where(df['UTC_STEP'] > 100)[0]
-        if len(indices_) == 0:
-            pos_delta_found = False
-        else:
-            # correct these times based on the df['TIME_SEC_STEP']
-            for n in indices_:
-                df.loc[n, 'UTC'] = df.loc[n - 1, 'UTC'].astype('int64') + df.loc[n, 'TIME_SEC_STEP'].astype('int64')
-    # store_file(output_directory, 'Pos_delta corrected', df)
+    # #iterate to correct the UTC timestamps as long as negative deltas are found
+    # neg_delta_found = True
+    # while neg_delta_found and iter_count < max_iter:
+    #     iter_count += 1
+    #     # compute UTC time differences
+    #     df['UTC_STEP'] = df['UTC'].diff()
+    #     # replace the NaNs with 0
+    #     indices_ = numpy.where(df['UTC_STEP'].isna())[0]
+    #     df.loc[indices_, 'UTC_STEP'] = 99999
+    #     df['UTC_STEP'] = df['UTC_STEP'].astype('int64')
+    #     # search for timestep discrepancies
+    #     # first search where time evolution is lower than  0, we cannot backwards in time
+    #     indices_ = numpy.where(df['UTC_STEP'] < 1)[0]
+    #     if len(indices_) == 0:
+    #         neg_delta_found = False
+    #         print("Negative deltas have been corrected")
+    #     else:
+    #         # correct these times based on the df['TIME_SEC_STEP']
+    #         for n in indices_:
+    #             df.loc[n, 'UTC'] = int(df.loc[n - 1, 'UTC']) + int(df.loc[n, 'TIME_SEC_STEP'])
+    # # store_file(output_directory, 'Neg_delta corrected', df)
 
+    # pos_delta_found = True
+    # while pos_delta_found and iter_count < max_iter:
+    #     iter_count += 1
+    #     # compute UTC time differences
+    #     df['UTC_STEP'] = df['UTC'].diff()
+    #     # replace the NaNs with 0
+    #     indices_ = numpy.where(df['UTC_STEP'].isna())[0]
+    #     df.loc[indices_, 'UTC_STEP'] = 0
+    #     df['UTC_STEP'] = df['UTC_STEP'].astype('int64')
+    #     # search for timestep discrepancies
+    #     # first search where time evolution is lower than  0, we cannot backwards in time
+    #     indices_ = numpy.where(df['UTC_STEP'] > 100)[0]
+    #     if len(indices_) == 0:
+    #         pos_delta_found = False
+    #         print("Positive deltas have been corrected")
+    #     else:
+    #         # correct these times based on the df['TIME_SEC_STEP']
+    #         # print(f"Length of indices: {len(indices_)}")
+    #         for n in indices_:
+    #             df.loc[n, 'UTC'] = int(df.loc[n - 1, 'UTC']) + int(df.loc[n, 'TIME_SEC_STEP'])
+    # # store_file(output_directory, 'Pos_delta corrected', df)
+
+    # Convert to numpy arrays for extremely fast iteration
+    utc_values = df['UTC'].values
+    time_sec_steps = df['TIME_SEC_STEP'].values
+    
+    for i in range(1, len(utc_values)):
+        step = utc_values[i] - utc_values[i-1]
+        
+        # If the UTC step is negative, missing, or leaps forward by more than 100s
+        if pd.isna(step) or step < 1 or step > 3600:
+            
+            # Enforce a valid time step. If TIME_SEC_STEP is also corrupted/spiking, 
+            # fall back to the median step (e.g., 10 or 11) to prevent the 2031 jump.
+            safe_step = time_sec_steps[i]
+            if safe_step < 1 or safe_step > 3600:
+                safe_step = median_inc
+                
+            utc_values[i] = utc_values[i-1] + safe_step
+            
+    # Write the corrected values back to the DataFrame
+    df['UTC'] = utc_values
+    
+    # Recompute the final UTC steps just for verification
+    df['UTC_STEP'] = df['UTC'].diff().fillna(0).astype('int64')
+    
+    # Compute final UTC timestamps
     df['UTC_TIMESTAMP'] = pd.to_datetime(df['UTC'], utc=True, unit='s')
     return df
 """------------------------------------------------------------------------------------"""
@@ -589,21 +622,25 @@ def main():
             all_data.append(time_receovered_data)
             print('Downloading corresponding timed data from Irceline')
             ircel_data = download_irceline(average_data)
-            store_file_csv(output_directories[i], 'ircel_data', ircel_data)
-            all_average_data.append(ircel_data)
+            store_file_csv(output_directories[i], 'average_data', ircel_data)
+            # Check if the result is actually a DataFrame before appending
+            if isinstance(ircel_data, pd.DataFrame):
+                all_average_data.append(ircel_data)
+            else:
+                print(f"Warning: Irceline download returned {type(ircel_data)} instead of DataFrame.")
             # print('Plotting data')
             # plot_polluenten(output_directories[i], time_receovered_data)
             # plot_combined(output_directories[i], average_data, ircel_data)
         print("\n================================================================\n\n")
     # print('Plotting combined data from all files')
     # plot_all_pollutants_combined(output_directory, all_data)
-    # if len(all_average_data)>0:
-    #     combined_df = pd.concat(all_data, ignore_index=True)
-    #     average_df = pd.concat(all_average_data, ignore_index=True)
-    # else:
-    #     print("No average dataframes to combine.")
-    # store_file_csv(output_directory, 'combined_data_all_files', combined_df)
-    # store_file_csv(output_directory, 'average_data_all_files', average_df)
+    if len(all_average_data)>0:
+        combined_df = pd.concat(all_data, ignore_index=True)
+        average_df = pd.concat(all_average_data, ignore_index=True)
+    else:
+        print("No average dataframes to combine.")
+    store_file_csv(output_directory, 'combined_data_all_files', combined_df)
+    store_file_csv(output_directory, 'average_data_all_files', average_df)
 """------------------------------------------------------------------------------------"""
 # Dit zorgt ervoor dat de main() functie alleen draait als je dit script direct uitvoert
 if __name__ == "__main__":
