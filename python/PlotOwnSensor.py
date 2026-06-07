@@ -15,23 +15,75 @@ from numpy.ma.core import indices
 from pathlib import Path
 
 # Where to find the input files
-input_directory = '../SensingFiles/KMI_2/'
-output_directory = '../GeneratedOutput/KMI_2/'
-file_extenstion = '.csv'
+input_directory = '../SensingFiles/Ukkel_3/'
+output_directory = '../GeneratedOutput/Ukkel_3/'
 #Look at https://geo.irceline.be/sos/api/v1/timeseries/ to get updated IDs for the sensors
 # File from sensors to be parsed
 filename = "sensordata_2026_01_26.csv"
 #filename = "sensordata2_2025_12_31.csv"
 
-targets = ['Ozon_value(mV)', 'NO2_value(mV)', 'PM10.0_AVG_PPM', 'PM1.0_AVG_PPM', 'PM2.5_AVG_PPM', 'CO2(ppm)', 
-           'BME68X_PRES(hPa)', 'BME68X_HUM(%RH)', 'BME68X_TEMP(*C)', 'BME68X_VOC(kOhm)', 'Lux', 'UVA', 'UVB', 'UVC']
-UTC_MINIMAL = 1735686000 # corresponds to 2025-01-01-00:00:00
+targets = ['Ozon_value(mV)', 'NO2_value(mV)', 'PM10.0_AVG_PPM', 'PM1.0_AVG_PPM', 'PM2.5_AVG_PPM', 'CO2(ppm)', 'CO_value(mV)', 
+        'BME68X_PRES(hPa)', 'BME68X_HUM(%RH)', 'BME68X_TEMP(*C)', 'BME68X_VOC(kOhm)', 'Lux', 'UVA', 'UVB', 'UVC']
+UTC_MINIMAL = 1764547200 # corresponds to 2025-12-01-00:00:00
+
 #uncomment the right station below to get the right pollutants
-#uccle
+#uccle (Ukkel)
 pollutants = {'Ozon_ref(mV)': '6625', 'NO2_ref(mV)': '6622', 'PM10_ref(PPM)': '6626', 'PM2.5_ref(PPM)': '6627' }
-#Sint-Pieters-Leeuw
+#Sint-Pieters-Leeuw (Halle)
 # pollutants = {'Ozon_ref(mV)': '6719', 'NO2_ref(mV)': '6718', 'PM10_ref(PPM)': '6626', 'PM2.5_ref(PPM)': '6627' }
 """------------------------------------------------------------------------------------"""
+
+def list_files(directory):
+    # path = Path(directory)
+    # files = []
+    # # List all files and directories
+    # for entry in path.iterdir():
+    #     new_path = directory + entry.name
+    #     if entry.is_dir():
+    #         new_path = new_path + '/'
+    #         files.extend(list_files(new_path))
+
+    # files.extend([f for f in path.iterdir() if f.is_file()])    
+    path = Path(directory)
+    files = []
+
+    # Controleer of het pad bestaat om crashes te voorkomen
+    if not path.exists():
+        return files
+
+    for entry in path.iterdir():
+        if entry.is_dir():
+            # Gebruik het 'entry' object direct voor de recursie
+            files.extend(list_files(entry))
+        elif entry.is_file():
+            # Controleer of het bestand eindigt op .csv (case-insensitive)
+            if entry.suffix.lower() == '.csv':
+                # Voeg het volledige pad toe als string (of houd het als Path object)
+                files.append(entry)
+    return files
+"""------------------------------------------------------------------------------------"""
+
+def create_output_directories(input_directory, output_directory, input_files):
+    input_path = Path(input_directory).resolve()
+    output_path = Path(output_directory).resolve()
+
+    output_directories = []
+
+    for file in input_files:
+        file = Path(file).resolve()
+
+        # Get relative path from input root
+        relative_path = file.relative_to(input_path)
+
+        # Remove .csv extension and build output dir
+        output_dir = output_path / relative_path.with_suffix('')
+
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_directories.append(str(output_dir))
+
+    return output_directories
+"""------------------------------------------------------------------------------------"""
+
 def load_sensor_data(bestandsnaam):
     try:
         df = pd.read_csv(bestandsnaam, sep=',', engine='python', index_col=False)
@@ -50,168 +102,129 @@ def load_sensor_data(bestandsnaam):
         print(f"❌ Er is een onverwachte fout opgetreden: {e}")
         return None
 """------------------------------------------------------------------------------------"""
-def plot_polluenten(output_directory, df):
-    ylabels_pollutants = ['mV','mV','PPM','PPM']
-    ylabels_meteo = ['hPa', '%RH', '*C', 'Lx']
-    data = numpy.array(df.values)
-    # Check welke kolommen daadwerkelijk in de dataset zitten
-    targets_pollutants = ['Ozon_value(mV)', 'NO2_value(mV)', 'PM10.0_AVG_PPM', 'CO2(ppm)']
-    targets_meteo = ['BME68X_PRES(hPa)','BME68X_HUM(%RH)', 'BME68X_TEMP(*C)','Lux']
 
-    # plot air pollutants
-    indices = df.columns.get_indexer(targets_pollutants)
-    fig, axes = plt.subplots(len(indices), 1, figsize=(12, 10), sharex=True)
-    # Als er maar 1 grafiek is, zorg dat axes een lijst is
-    if len(indices) == 1: axes = [axes]
+def reformat_data(data):
+    corrected_date_col = []
 
-    for i, cols in enumerate(indices):
-        # We plotten elke stof in een eigen kleur, data[250:, indices[i]]
-        kleuren = ['purple', 'orange', 'green', 'blue']
-        axes[i].plot(df['UTC_TIMESTAMP'][250:],df[targets_pollutants[i]][250:], color=kleuren[i % 4], linewidth=0.7)
-        axes[i].set_title(f"{df.columns[indices[i]]}")
-        axes[i].grid(True, alpha=0.3)
-        axes[i].set_ylabel(ylabels_pollutants[i])
+    # Remove outliers in O3 and NO2
+    data.loc[data['Ozon_value(mV)'] > 100, 'Ozon_value(mV)'] = 0
+    data.loc[data['NO2_value(mV)'] > 100, 'NO2_value(mV)'] = 0
+    data.loc[data['Ozon_value(mV)'] < 0, 'Ozon_value(mV)'] = 0
+    data.loc[data['NO2_value(mV)'] < 0, 'NO2_value(mV)'] = 0
 
-    plt.xlabel("Date & Time")
-    plt.tight_layout()
-    plt.savefig(f'{output_directory}/polluents.pdf')
-    plt.show()
-    #plot meteo data
-    indices = df.columns.get_indexer(targets_meteo)
-    fig, axes = plt.subplots(len(indices), 1, figsize=(12, 10), sharex=True)
-    # Als er maar 1 grafiek is, zorg dat axes een lijst is
-    if len(indices) == 1: axes = [axes]
+    for raw_date in data['DATE']:
+        raw_date = str(raw_date)
 
-    for i, cols in enumerate(indices):
-        # We plotten elke stof in een eigen kleur, data[250:, indices[i]]
-        kleuren = ['purple', 'orange', 'green']
-        axes[i].plot(df['UTC_TIMESTAMP'][250:],df[targets_meteo[i]][250:], color=kleuren[i % 3], linewidth=0.7)
-        axes[i].set_title(f"{df.columns[indices[i]]}")
-        axes[i].grid(True, alpha=0.3)
-        axes[i].set_ylabel(ylabels_meteo[i])
+        if raw_date.startswith("80/"):
+            corrected_date_col.append(raw_date)
+            continue
 
-    plt.xlabel("Date & Time")
-    plt.tight_layout()
-    plt.savefig(f'{output_directory}/meteo_data.pdf')
-    plt.show()
+        try:
+            part1, part2, part3 = raw_date.split("/")
+
+            # part1 = YY → make it 20YY
+            corrected_year = "20" + part1.zfill(2)
+
+            # part3 = 20DD → make it DD
+            corrected_day = part3[-2:]
+
+            corrected_date = f"{corrected_year}/{part2}/{corrected_day}"
+            corrected_date_col.append(corrected_date)
+
+        except Exception:
+            corrected_date_col.append(raw_date)
+
+    data['DATE'] = corrected_date_col
+    return data
 """------------------------------------------------------------------------------------"""
+
 def recover_time(output_directory, file, df):
     df['DATE_DT'] = df['DATE'] + ' ' + df['TIME']
-    #df['GPS_TIMESTAMP'] = pd.to_datetime(df['DATE_DT'], format='%Y/%m/%d %H:%M:%S', errors='coerce')
     df['GPS_TIMESTAMP'] = pd.to_datetime(df['DATE_DT'], yearfirst=True, errors='coerce')
     # convert to UTC values
     df['UTC'] = df['GPS_TIMESTAMP'].astype('int64') // 10 ** 9
-    # now correct the UTC times based on the ms times
-    # divide SYS_MILLIS_TIME (ms) by 1000 to get on a second basis
     df['TIME_SEC'] = df['SYS_MILLIS_TIME (ms)']/1000
-    # compute the delta between TIME_SEC, which must be positive
     df['TIME_SEC_STEP'] = df['TIME_SEC'].diff()
     df.loc[0,'TIME_SEC_STEP']=0
     df['TIME_SEC_STEP'] = df['TIME_SEC_STEP'].astype(int)
     # store_file(output_directory, 'UTC_added', df)
 
-    # all timings must incremental
-    neg_incr_found = True
-    median_inc = statistics.median(df['TIME_SEC_STEP'])
-    while neg_incr_found:
-        time_sec_neg_step = numpy.where(df['TIME_SEC_STEP'] <0)[0]
-        if (len(time_sec_neg_step)>0):
-            highest_index = time_sec_neg_step[len(time_sec_neg_step)-1]
-            for i in range(highest_index,-1,-1):
-                df.loc[i,'TIME_SEC'] = df.loc[i+1,'TIME_SEC']-median_inc
-        else:
-            neg_incr_found = False
-            print("Timestamps are now incremental")
+    # Correct negative increments in TIME_SEC_STEP by applying an offset to all subsequent times
+    median_inc = statistics.median(df.loc[df['TIME_SEC_STEP'] > 0, 'TIME_SEC_STEP'])
+    while True:
         df['TIME_SEC_STEP'] = df['TIME_SEC'].diff()
         df.loc[0, 'TIME_SEC_STEP'] = 0
-        df['TIME_SEC_STEP'] = df['TIME_SEC_STEP'].astype(int)
+        neg_indices = numpy.where(df['TIME_SEC_STEP'] < 0)[0]
+
+        if len(neg_indices) == 0:
+            print("No negative time increments found, time correction complete.")
+            break
+        else:
+            print(f"{len(neg_indices)} negative time increments found, applying offset correction...")
+
+        idx = neg_indices[0]
+        prev_time = df.loc[idx - 1, 'TIME_SEC']
+        curr_time = df.loc[idx, 'TIME_SEC']
+        offset = prev_time - curr_time + median_inc
+
+        df.loc[idx:, 'TIME_SEC'] += offset
+        print(f"Applied offset of {offset:.2f} seconds "f"starting from index {idx}")
+    df['TIME_SEC_STEP'] = df['TIME_SEC'].diff()
+    df.loc[0, 'TIME_SEC_STEP'] = 0
+    df['TIME_SEC_STEP'] = df['TIME_SEC_STEP'].astype(int)
     # store_file(output_directory, 'Time_sec_incremental', df)
 
-    #correct the first missing times from the GPS
+    # Check for valid GPS timestamps and perform backward reconstruction of missing UTC values
     utc_valid_indices = numpy.where(df['UTC']>=UTC_MINIMAL)[0]
     if len(utc_valid_indices)>0:
         start_index = utc_valid_indices[0]
-        #if our first index does not equal the zero index we have to recompute the missing times
+        print(f"First valid UTC timestamp found at index {start_index}")
+        #if our start index does not equal the zero index we have to recompute the missing times
         if start_index>0:
-            for i in range(start_index,-1,-1): 
+            for i in range(start_index-1,-1,-1): 
                 df.loc[i,'UTC']=df.loc[i+1,'UTC'] - df.loc[i,'TIME_SEC_STEP']
-    print("First missing times from GPS have been corrected")
+    else:
+        print("No valid GPS timestamps found, time is reconstructed using only system time.")
 
-    # max_iter = 200
-    # iter_count = 0
+    # print(df['UTC'].describe())
+    # print(df['UTC'].nlargest(10))
+    # print(df['TIME_SEC_STEP'].nlargest(10))
 
-    # #iterate to correct the UTC timestamps as long as negative deltas are found
-    # neg_delta_found = True
-    # while neg_delta_found and iter_count < max_iter:
-    #     iter_count += 1
-    #     # compute UTC time differences
-    #     df['UTC_STEP'] = df['UTC'].diff()
-    #     # replace the NaNs with 0
-    #     indices_ = numpy.where(df['UTC_STEP'].isna())[0]
-    #     df.loc[indices_, 'UTC_STEP'] = 99999
-    #     df['UTC_STEP'] = df['UTC_STEP'].astype('int64')
-    #     # search for timestep discrepancies
-    #     # first search where time evolution is lower than  0, we cannot backwards in time
-    #     indices_ = numpy.where(df['UTC_STEP'] < 1)[0]
-    #     if len(indices_) == 0:
-    #         neg_delta_found = False
-    #         print("Negative deltas have been corrected")
-    #     else:
-    #         # correct these times based on the df['TIME_SEC_STEP']
-    #         for n in indices_:
-    #             df.loc[n, 'UTC'] = int(df.loc[n - 1, 'UTC']) + int(df.loc[n, 'TIME_SEC_STEP'])
-    # # store_file(output_directory, 'Neg_delta corrected', df)
-
-    # pos_delta_found = True
-    # while pos_delta_found and iter_count < max_iter:
-    #     iter_count += 1
-    #     # compute UTC time differences
-    #     df['UTC_STEP'] = df['UTC'].diff()
-    #     # replace the NaNs with 0
-    #     indices_ = numpy.where(df['UTC_STEP'].isna())[0]
-    #     df.loc[indices_, 'UTC_STEP'] = 0
-    #     df['UTC_STEP'] = df['UTC_STEP'].astype('int64')
-    #     # search for timestep discrepancies
-    #     # first search where time evolution is lower than  0, we cannot backwards in time
-    #     indices_ = numpy.where(df['UTC_STEP'] > 100)[0]
-    #     if len(indices_) == 0:
-    #         pos_delta_found = False
-    #         print("Positive deltas have been corrected")
-    #     else:
-    #         # correct these times based on the df['TIME_SEC_STEP']
-    #         # print(f"Length of indices: {len(indices_)}")
-    #         for n in indices_:
-    #             df.loc[n, 'UTC'] = int(df.loc[n - 1, 'UTC']) + int(df.loc[n, 'TIME_SEC_STEP'])
-    # # store_file(output_directory, 'Pos_delta corrected', df)
-
-    # Convert to numpy arrays for extremely fast iteration
+    # Perform forward reconstruction to correct any negative or spiking UTC steps
     utc_values = df['UTC'].values
     time_sec_steps = df['TIME_SEC_STEP'].values
-    
+
     for i in range(1, len(utc_values)):
         step = utc_values[i] - utc_values[i-1]
         
-        # If the UTC step is negative, missing, or leaps forward by more than 100s
+        # If the UTC step is negative, missing, or leaps forward by more than 1hr - use time_sec_step, or if that is also invalid - use median_inc
         if pd.isna(step) or step < 1 or step > 3600:
-            
-            # Enforce a valid time step. If TIME_SEC_STEP is also corrupted/spiking, 
-            # fall back to the median step (e.g., 10 or 11) to prevent the 2031 jump.
             safe_step = time_sec_steps[i]
             if safe_step < 1 or safe_step > 3600:
                 safe_step = median_inc
                 
             utc_values[i] = utc_values[i-1] + safe_step
             
-    # Write the corrected values back to the DataFrame
     df['UTC'] = utc_values
-    
-    # Recompute the final UTC steps just for verification
     df['UTC_STEP'] = df['UTC'].diff().fillna(0).astype('int64')
     
     # Compute final UTC timestamps
     df['UTC_TIMESTAMP'] = pd.to_datetime(df['UTC'], utc=True, unit='s')
+
+    print("Duration from TIME_SEC:",(df['TIME_SEC'].iloc[-1] - df['TIME_SEC'].iloc[0]) / 86400," days")
+    print("Duration from UTC:",(df['UTC'].iloc[-1] - df['UTC'].iloc[0]) / 86400," days")
+    print(f"Duration is {df.loc[0, 'UTC_TIMESTAMP']} to {df.loc[len(df)-1, 'UTC_TIMESTAMP']}")
+
+    df.drop(columns=["UTC_STEP", "TIME_SEC_STEP", "TIME_SEC", "GPS_TIMESTAMP", "DATE_DT", 
+                    "NO2_measured(mV)", "NO2_vref(mV)", "Ozon_measured(mV)", "Ozon_vref(mV)", "CO_vref(mV)", "CO_measured(mV)", 
+                    "ACC_X(m/s2)", "ACC_Y(m/s2)", "ACC_Z(m/s2)", "SYS_MILLIS_TIME (ms)", "TIME", "DATE", 
+                    "GPS_NSATS", "GPS_ALT(m)", "GPS_LON", "GPS_LAT", "GPS_FIX", "Unnamed: 0", "MIC(dBSPL)", 
+                    "PM_N_NAN", "PM_N_OBSTRUCTIONS", "PM_N_SUCCESS", "BATTERY_VOLT", "BATTERY_PERCENT"], 
+                    axis=1, inplace=True, errors="ignore")
+
     return df
 """------------------------------------------------------------------------------------"""
+
 def average_per_hour(df):
     #find the start of the hours so we can synchronize with irceline
     #every hour starts at a multiple of 3600 seconds
@@ -231,8 +244,8 @@ def average_per_hour(df):
     averaged['UTC'] = [0]*row_depth
 
     averaged['UTC'] = averaged['UTC'].astype('int64')
-    averaged['TIMESTAMP'] = averaged['TIMESTAMP'].astype('int64')
-    averaged['T_IRCELINE'] = averaged['T_IRCELINE'].astype('int64')
+    averaged['TIMESTAMP'] = averaged['TIMESTAMP'].astype('object')
+    averaged['T_IRCELINE'] = averaged['T_IRCELINE'].astype('object')
     for i in range(3,len(table_names)):
         averaged[table_names[i]] = [0]*row_depth
         averaged[table_names[i]] = averaged[table_names[i]].astype('float64')
@@ -250,11 +263,13 @@ def average_per_hour(df):
 
     return averaged
 """------------------------------------------------------------------------------------"""
+
 def obtain_start_stop_time(df):
     t_start = df['T_IRCELINE'][0]
     t_end = df['T_IRCELINE'][len(df['T_IRCELINE'])-1]
     return t_start + '/' + t_end
 """------------------------------------------------------------------------------------"""
+
 def download_irceline(df):
     all_dataframes = []
     timespan = obtain_start_stop_time(df) # example"2025-12-31T00:00:00/2026-01-05T09:00:00"
@@ -295,100 +310,7 @@ def download_irceline(df):
         print("No data could be downloaded.")
         return 0
 """------------------------------------------------------------------------------------"""
-def plot_combined(output_directory,df_average, df_irceline):
-    """Maakt de grafieken voor Ozon, NO2 en PM10 op basis van de index."""
-    ylabels = ['mV','mV','PPM']
-    kleuren = ['purple', 'orange']
-    indices_ = df_average.columns.get_indexer(targets)
-    #fig, axes = plt.subplots(len(indices), 1, figsize=(12, 10), sharex=True)
-    # Als er maar 1 grafiek is, zorg dat axes een lijst is
-    #if len(indices) == 1: axes = [axes]
-    # only plot the first n irceline points
-    max_len = len(df_irceline['Ozon_value(mV)'])
-    #if len(df_irceline[Ozon_value(mV)])<len(df_average['Ozon_value(mV)']):
-    #    max_len = len(df_irceline[Ozon_value(mV)])
 
-    for i, cols in enumerate(indices_):
-        # We plotten elke stof in een eigen kleur, data[250:, indices[i]]
-        fig, axes = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
-        axes[0].plot(df_average['TIMESTAMP'][2:max_len],df_average[targets[i]][2:max_len], color=kleuren[0], linewidth=0.7)
-        axes[0].set_title(f"Measurements PCB: {df_average.columns[indices_[i]]}")
-        axes[0].grid(True, alpha=0.3)
-        axes[0].set_ylabel(ylabels[i])
-        axes[1].plot(df_average['TIMESTAMP'][2:max_len], df_irceline[targets[i]][2:max_len], color=kleuren[1], linewidth=0.7)
-        axes[1].set_title(f"Measurements Irceline")#: {df_irceline.columns[indices[i]]}")
-        axes[1].grid(True, alpha=0.3)
-        axes[1].set_ylabel(ylabels[i])
-        plt.xlabel("Date & Time")
-        plt.tight_layout()
-        plt.savefig(f'{output_directory}/{targets[i]}.pdf')
-        plt.show()
-"""------------------------------------------------------------------------------------"""
-def list_files(directory):
-    # path = Path(directory)
-    # files = []
-    # # List all files and directories
-    # for entry in path.iterdir():
-    #     new_path = directory + entry.name
-    #     if entry.is_dir():
-    #         new_path = new_path + '/'
-    #         files.extend(list_files(new_path))
-
-    # files.extend([f for f in path.iterdir() if f.is_file()])    
-    path = Path(directory)
-    files = []
-
-    # Controleer of het pad bestaat om crashes te voorkomen
-    if not path.exists():
-        return files
-
-    for entry in path.iterdir():
-        if entry.is_dir():
-            # Gebruik het 'entry' object direct voor de recursie
-            files.extend(list_files(entry))
-        elif entry.is_file():
-            # Controleer of het bestand eindigt op .csv (case-insensitive)
-            if entry.suffix.lower() == '.csv':
-                # Voeg het volledige pad toe als string (of houd het als Path object)
-                files.append(entry)
-    return files
-"""------------------------------------------------------------------------------------"""
-def create_output_directories(input_directory, output_directory, input_files):
-    input_path = Path(input_directory).resolve()
-    output_path = Path(output_directory).resolve()
-
-    output_directories = []
-
-    for file in input_files:
-        file = Path(file).resolve()
-
-        # Get relative path from input root
-        relative_path = file.relative_to(input_path)
-
-        # Remove .csv extension and build output dir
-        output_dir = output_path / relative_path.with_suffix('')
-
-        output_dir.mkdir(parents=True, exist_ok=True)
-        output_directories.append(str(output_dir))
-
-    return output_directories
-"""------------------------------------------------------------------------------------"""
-def store_cleaned_source_files(output_directory, file, data):
-    #clean out GPS data, write zeros instead of actual locations
-    data_save = data.copy()
-    data_save.loc[:,'GPS_LAT'] = 0
-    data_save.loc[:,'GPS_LON'] = 0
-    data_save.loc[:,'GPS_ALT(m)'] = 0
-
-    outputfile = output_directory + '/' +  file
-    print(f"Writing file to {outputfile}")
-    #store this to file
-    data_save.to_csv(outputfile,
-              sep=',',  # Use commas instead of semicolons
-              index=False)
-              #encoding='utf-8-sig',  # Ensures special characters show up correctly in Excel
-              #columns=['A', 'B'])
-"""------------------------------------------------------------------------------------"""
 def store_file_csv(output_directory, file_name, data):
     # Splits 'data.csv' into ('data', '.csv') or 'custom_name' into ('custom_name', '')
     root, ext = os.path.splitext(file_name)
@@ -398,207 +320,140 @@ def store_file_csv(output_directory, file_name, data):
     print(f"Writing file to {outputfile}")
     data.to_csv(outputfile, sep=',', index=True)
 """------------------------------------------------------------------------------------"""
-def store_file(output_directory, file_name, data):
-    # Splits 'data.csv' into ('data', '.csv') or 'custom_name' into ('custom_name', '')
-    root, ext = os.path.splitext(file_name)
-    excel_file = f"{root}.xlsx"
-    outputfile = os.path.join(output_directory, excel_file)
 
-    print(f"Writing file to {outputfile}")
-    data.to_excel(outputfile, index=False)
+def plot_data(df, output_dir):
+
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Ensure datetime format and sort
+    df['UTC_TIMESTAMP'] = pd.to_datetime(df['UTC_TIMESTAMP'])
+    df = df.sort_values('UTC_TIMESTAMP')
+    
+    # Define the groupings and their respective columns
+    plot_groups = {
+        'Meteo_data': ['BME68X_TEMP(*C)', 'BME68X_HUM(%RH)', 'BME68X_PRES(hPa)'],
+        'PM_values': ['PM1.0_AVG_PPM', 'PM2.5_AVG_PPM', 'PM10.0_AVG_PPM'],
+        'Light_radiation': ['Lux', 'UVA', 'UVB', 'UVC'],
+        'Gases': ['Ozon_value(mV)', 'NO2_value(mV)', 'CO2(ppm)', 'CO_value(mV)', 'BME68X_VOC(kOhm)']
+    }
+    
+    for filename, columns in plot_groups.items():
+        num_plots = len(columns)
+        fig, axes = plt.subplots(nrows=num_plots, ncols=1, figsize=(12, 3 * num_plots), sharex=True)
+        
+        if num_plots == 1:
+            axes = [axes]
+            
+        for ax, col in zip(axes, columns):
+            # Base logic for standard plots
+            ax.plot(df['UTC_TIMESTAMP'], df[col], label=col, color='tab:blue')
+            ax.set_ylabel(col)
+            ax.grid(True, linestyle='--', alpha=0.6)
+            
+            # Special case for Gases: Add Temperature to a secondary y-axis
+            if filename == 'Gases':
+                ax_temp = ax.twinx()
+                ax_temp.plot(df['UTC_TIMESTAMP'], df['BME68X_TEMP(*C)'], label='Temp (*C)', color='tab:red', alpha=0.5)
+                ax_temp.set_ylabel('Temp (*C)', color='tab:red')
+                ax_temp.tick_params(axis='y', labelcolor='tab:red')
+                
+                # Merge legends for the two axes
+                lines1, labels1 = ax.get_legend_handles_labels()
+                lines2, labels2 = ax_temp.get_legend_handles_labels()
+                ax.legend(lines1 + lines2, labels1 + labels2, loc='upper right')
+            else:
+                ax.legend(loc='upper right')
+            
+        axes[-1].set_xlabel('UTC Timestamp')
+        fig.suptitle(f'{filename.replace("_", " ")} Over Time', fontsize=16)
+        
+        plt.tight_layout()
+        plt.savefig(os.path.join(output_dir, f'{filename}.pdf'))
+        plt.close(fig)
 """------------------------------------------------------------------------------------"""
-def recover_date(output_directory, file_name, data):
-    # Extract correct start date from filename, ex: sensordata_2025_12_31.csv
-    match = re.search(r'(\d{4})_(\d{2})_(\d{2})', file_name)
-    if not match:
-        raise ValueError("Filename does not contain valid date format YYYY_MM_DD")
 
-    year, month, day = map(int, match.groups())
-    current_date = datetime(year, month, day)
+def plot_avg_data(df, output_dir):
 
-    print(f"Using start date from filename: {current_date.date()}")
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Ensure datetime format and sort
+    df['timestamp'] = pd.to_datetime(df['timestamp'])
+    df = df.sort_values('timestamp')
+    x = df['timestamp']
+    temp = df['BME68X_TEMP(*C)']
+    
+    # -----------------------------------------
+    # 1. Gases_ref (O3 + Temp, NO2 + Temp)
+    # -----------------------------------------
+    fig, axes = plt.subplots(nrows=2, ncols=1, figsize=(12, 10), sharex=True)
+    
+    # Subplot 1: O3
+    ax1 = axes[0]
+    ax1.plot(x, df['Ozon_value(mV)'], label='Ozon_value(mV)', color='tab:blue')
+    ax1.plot(x, df['Ozon_ref(mV)'], label='Ozon_ref(mV)', color='tab:blue', linestyle=':')
+    ax1.set_ylabel('Ozone (mV)')
+    ax1.grid(True, linestyle='--', alpha=0.6)
+    
+    # Secondary y-axis for Temperature
+    ax1_temp = ax1.twinx()
+    ax1_temp.plot(x, temp, label='Temp (*C)', color='green', alpha=0.4)
+    ax1_temp.set_ylabel('Temperature (*C)', color='green')
+    
+    # Combine legends for ax1
+    lines1, labels1 = ax1.get_legend_handles_labels()
+    lines2, labels2 = ax1_temp.get_legend_handles_labels()
+    ax1.legend(lines1 + lines2, labels1 + labels2, loc='upper right')
 
-    # Convert to seconds for easier comparison
-    data['TIME_SEC'] = pd.to_datetime(data['TIME'], format='%H:%M:%S', errors='coerce').dt.hour * 3600 + \
-                       pd.to_datetime(data['TIME'], format='%H:%M:%S', errors='coerce').dt.minute * 60 + \
-                       pd.to_datetime(data['TIME'], format='%H:%M:%S', errors='coerce').dt.second
+    # Subplot 2: NO2
+    ax2 = axes[1]
+    ax2.plot(x, df['NO2_value(mV)'], label='NO2_value(mV)', color='tab:purple')
+    ax2.plot(x, df['NO2_ref(mV)'], label='NO2_ref(mV)', color='tab:purple', linestyle=':')
+    ax2.set_ylabel('NO2 (mV)')
+    ax2.grid(True, linestyle='--', alpha=0.6)
+    
+    # Secondary y-axis for Temperature
+    ax2_temp = ax2.twinx()
+    ax2_temp.plot(x, temp, label='Temp (*C)', color='green', alpha=0.4)
+    ax2_temp.set_ylabel('Temperature (*C)', color='green')
+    ax2.set_xlabel('Timestamp')
+    
+    # Combine legends for ax2
+    lines3, labels3 = ax2.get_legend_handles_labels()
+    lines4, labels4 = ax2_temp.get_legend_handles_labels()
+    ax2.legend(lines3 + lines4, labels3 + labels4, loc='upper right')
 
-    # Build correct date column
-    correct_dates = []
-    previous_time = None
-
-    for idx, row in data.iterrows():
-
-        current_time = row['TIME_SEC']
-        current_date_raw = str(row['DATE'])  # original GPS date string
-
-        if pd.isna(current_time):
-            # If time invalid, keep current date
-            correct_dates.append(current_date.date())
-            continue
-
-        if previous_time is not None:
-            # Detect real midnight rollover
-            if (
-                previous_time > 23 * 3600 and               # after 23:00
-                current_time < 1 * 3600 and                 # before 01:00
-                current_time < previous_time and            # time decreased
-                not current_date_raw.startswith("80/")      # GPS signal not invalid
-            ):
-                current_date += timedelta(days=1)
-                print(f"Midnight rollover detected at index {idx}, new date: {current_date.date()}")
-
-        correct_dates.append(current_date.date())
-        previous_time = current_time
-
-    data['CORRECT_DATE'] = correct_dates
-    data.drop(columns=['TIME_SEC'], inplace=True)   # TIME_SEC is used in recover time fn, drop it here to avoid confusion
-    return data
-"""------------------------------------------------------------------------------------"""
-def reformat_date(data):
-    corrected_date_col = []
-
-    for raw_date in data['DATE']:
-        raw_date = str(raw_date)
-
-        if raw_date.startswith("80/"):
-            corrected_date_col.append(raw_date)
-            continue
-
-        try:
-            part1, part2, part3 = raw_date.split("/")
-
-            # part1 = YY → make it 20YY
-            corrected_year = "20" + part1.zfill(2)
-
-            # part3 = 20DD → make it DD
-            corrected_day = part3[-2:]
-
-            corrected_date = f"{corrected_year}/{part2}/{corrected_day}"
-            corrected_date_col.append(corrected_date)
-
-        except Exception:
-            corrected_date_col.append(raw_date)
-
-    data['DATE'] = corrected_date_col
-    return data
-"""------------------------------------------------------------------------------------"""
-def plot_all_pollutants_combined(output_directory, list_of_average_dfs):
-    # Combine all dataframes into one big dataframe
-    combined_df = pd.concat(list_of_average_dfs, keys=range(len(list_of_average_dfs)),
-        names=['source_df']).reset_index(level='source_df').reset_index(drop=True)
-
-    # Sort by timestamp to make the graph clean
-    combined_df = combined_df.sort_values(by="UTC_TIMESTAMP")
-    start_date = pd.Timestamp("2025-12-01", tz="UTC")
-    end_date = pd.Timestamp("2026-02-28 23:59:59", tz="UTC")
-
-    combined_df = combined_df[
-        (combined_df['UTC_TIMESTAMP'] >= start_date) &
-        (combined_df['UTC_TIMESTAMP'] <= end_date)
-    ]
-    store_file_csv(output_directory, 'combined_data', combined_df)
-    # --- OUTLIER FILTERING ---
-
-    # O3 and NO2 must be > -150
-    if 'Ozon_value(mV)' in combined_df.columns:
-        combined_df.loc[combined_df['Ozon_value(mV)'] <= -50, 'Ozon_value(mV)'] = None
-
-    if 'NO2_value(mV)' in combined_df.columns:
-        combined_df.loc[combined_df['NO2_value(mV)'] <= -50, 'NO2_value(mV)'] = None
-
-    # PM10 must be < 500
-    if 'PM10.0_AVG_PPM' in combined_df.columns:
-        combined_df.loc[combined_df['PM10.0_AVG_PPM'] >= 500, 'PM10.0_AVG_PPM'] = None
-
-    # CO2 must be > 300
-    if 'CO2(ppm)' in combined_df.columns:
-        combined_df.loc[combined_df['CO2(ppm)'] <= 300, 'CO2(ppm)'] = None
-
-    targets_pollutants = [
-        'Ozon_value(mV)',
-        'NO2_value(mV)',
-        'PM10.0_AVG_PPM',
-        'CO2(ppm)'
-    ]
-
-    ylabels = ['mV', 'mV', 'PPM', 'PPM']
-    colors = ['purple', 'orange', 'green', 'blue']
-
-    fig, axes = plt.subplots(len(targets_pollutants), 1, figsize=(14, 12), sharex=True)
-
-    # If only 1 pollutant exists
-    if len(targets_pollutants) == 1:
-        axes = [axes]
-
-    for i, pollutant in enumerate(targets_pollutants):
-        if pollutant in combined_df.columns:
-            axes[i].plot(
-                combined_df['UTC_TIMESTAMP'],
-                combined_df[pollutant],
-                color=colors[i],
-                linewidth=0.8
-            )
-            axes[i].set_title(f"Combined Data: {pollutant}")
-            axes[i].set_ylabel(ylabels[i])
-            axes[i].grid(True, alpha=0.3)
-
-    plt.xlabel("Date & Time")
+    fig.suptitle('Gases Reference Comparison', fontsize=16)
     plt.tight_layout()
-    plt.savefig(f"{output_directory}/combined_pollutants_all_files.pdf")
-    plt.show()
-"""------------------------------------------------------------------------------------"""
-def plot_combined(combined_df, output_directory):
-        # O3 and NO2 must be > -150
-    if 'Ozon_value(mV)' in combined_df.columns:
-        combined_df.loc[combined_df['Ozon_value(mV)'] <= -50, 'Ozon_value(mV)'] = None
+    plt.savefig(os.path.join(output_dir, 'Gases_ref.pdf'))
+    plt.close(fig)
 
-    if 'NO2_value(mV)' in combined_df.columns:
-        combined_df.loc[combined_df['NO2_value(mV)'] <= -50, 'NO2_value(mV)'] = None
+    # -----------------------------------------
+    # 2. PM_ref (PM2.5, PM10)
+    # -----------------------------------------
+    fig, axes = plt.subplots(nrows=2, ncols=1, figsize=(12, 10), sharex=True)
+    
+    # Subplot 1: PM2.5
+    axes[0].plot(x, df['PM2.5_AVG_PPM'], label='PM2.5_AVG_PPM', color='tab:blue')
+    axes[0].plot(x, df['PM2.5_ref(PPM)'], label='PM2.5_ref(PPM)', color='tab:blue', linestyle=':')
+    axes[0].set_ylabel('PM 2.5 (PPM)')
+    axes[0].grid(True, linestyle='--', alpha=0.6)
+    axes[0].legend(loc='upper right')
 
-    # PM10 must be < 500
-    if 'PM10.0_AVG_PPM' in combined_df.columns:
-        combined_df.loc[combined_df['PM10.0_AVG_PPM'] >= 500, 'PM10.0_AVG_PPM'] = None
+    # Subplot 2: PM10
+    axes[1].plot(x, df['PM10.0_AVG_PPM'], label='PM10.0_AVG_PPM', color='tab:green')
+    axes[1].plot(x, df['PM10_ref(PPM)'], label='PM10_ref(PPM)', color='tab:green', linestyle=':')
+    axes[1].set_ylabel('PM 10 (PPM)')
+    axes[1].set_xlabel('Timestamp')
+    axes[1].grid(True, linestyle='--', alpha=0.6)
+    axes[1].legend(loc='upper right')
 
-    # CO2 must be > 300
-    if 'CO2(ppm)' in combined_df.columns:
-        combined_df.loc[combined_df['CO2(ppm)'] <= 300, 'CO2(ppm)'] = None
-
-    targets_pollutants = [
-        'Ozon_value(mV)',
-        'NO2_value(mV)',
-        'PM10.0_AVG_PPM',
-        'CO2(ppm)'
-    ]
-
-    ylabels = ['mV', 'mV', 'PPM', 'PPM']
-    colors = ['purple', 'orange', 'green', 'blue']
-
-    fig, axes = plt.subplots(len(targets_pollutants), 1, figsize=(14, 12), sharex=True)
-
-    # If only 1 pollutant exists
-    if len(targets_pollutants) == 1:
-        axes = [axes]
-
-    for i, pollutant in enumerate(targets_pollutants):
-        if pollutant in combined_df.columns:
-            axes[i].plot(
-                combined_df['UTC_TIMESTAMP'],
-                combined_df[pollutant],
-                color=colors[i],
-                linewidth=0.8
-            )
-            axes[i].set_title(f"Combined Data: {pollutant}")
-            axes[i].set_ylabel(ylabels[i])
-            axes[i].grid(True, alpha=0.3)
-
-    plt.xlabel("Date & Time")
+    fig.suptitle('Particulate Matter Reference Comparison', fontsize=16)
     plt.tight_layout()
-    plt.savefig(f"{output_directory}/combined_pollutants_all_files.pdf")
-    plt.show()
+    plt.savefig(os.path.join(output_dir, 'PM_ref.pdf'))
+    plt.close(fig)
 """------------------------------------------------------------------------------------"""
+
 def main():
-    # 2. Data inladen
     files = list_files(input_directory)
     print(files)
     output_directories = create_output_directories(input_directory, output_directory, files)
@@ -610,38 +465,53 @@ def main():
     for i in range(len(files)):
         data = load_sensor_data(files[i])
         if data is not None:
-            print('Reformating date columnn')
-            data = reformat_date(data)
-            # store_file(output_directories[i], 'date_reformated', data)
+            
+            print('Reformat date columnn and remove outliers')
+            data = reformat_data(data)
+            # store_file_csv(output_directories[i], 'date_reformated', data)
+            
             print('Recovering missing time records')
             time_receovered_data = recover_time(output_directories[i], files[i].name, data)
             store_file_csv(output_directories[i], 'time_recovered', time_receovered_data)
+            
             print('Computing averages per hour')
             average_data = average_per_hour(time_receovered_data)
             # store_file_csv(output_directories[i], 'averages_per_hour', average_data)
-            all_data.append(time_receovered_data)
+            
             print('Downloading corresponding timed data from Irceline')
             ircel_data = download_irceline(average_data)
             store_file_csv(output_directories[i], 'average_data', ircel_data)
-            # Check if the result is actually a DataFrame before appending
+            
+            # # Check if the result is actually a DataFrame before appending
+            all_data.append(time_receovered_data)
             if isinstance(ircel_data, pd.DataFrame):
                 all_average_data.append(ircel_data)
             else:
                 print(f"Warning: Irceline download returned {type(ircel_data)} instead of DataFrame.")
-            # print('Plotting data')
-            # plot_polluenten(output_directories[i], time_receovered_data)
-            # plot_combined(output_directories[i], average_data, ircel_data)
+            
+            print('Plotting data')
+            plot_data(time_receovered_data, output_directories[i])
+            plot_avg_data(ircel_data, output_directories[i])
         print("\n================================================================\n\n")
-    # print('Plotting combined data from all files')
-    # plot_all_pollutants_combined(output_directory, all_data)
-    if len(all_average_data)>0:
+    
+    if len(all_average_data)>1:
         combined_df = pd.concat(all_data, ignore_index=True)
         average_df = pd.concat(all_average_data, ignore_index=True)
+        print("Plotting combined data from all files")
+        plot_data(combined_df, output_directory)
+        plot_avg_data(average_df, output_directory)
+        store_file_csv(output_directory, 'combined_data_all_files', combined_df)
+        store_file_csv(output_directory, 'average_data_all_files', average_df)
+    elif len(all_average_data) == 1:
+        combined_df = all_data[0]
+        average_df = all_average_data[0]
+        store_file_csv(output_directory, 'combined_data_all_files', combined_df)
+        store_file_csv(output_directory, 'average_data_all_files', average_df)
+        print("Only one file processed, no combined plot required.")
     else:
-        print("No average dataframes to combine.")
-    store_file_csv(output_directory, 'combined_data_all_files', combined_df)
-    store_file_csv(output_directory, 'average_data_all_files', average_df)
+        print("No dataframes to combine.")
 """------------------------------------------------------------------------------------"""
+
 # Dit zorgt ervoor dat de main() functie alleen draait als je dit script direct uitvoert
 if __name__ == "__main__":
     main()
