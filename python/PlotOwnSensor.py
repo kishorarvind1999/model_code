@@ -15,8 +15,8 @@ from numpy.ma.core import indices
 from pathlib import Path
 
 # Where to find the input files
-input_directory = '../SensingFiles/Ukkel_3/'
-output_directory = '../GeneratedOutput/Ukkel_3/'
+input_directory = '../SensingFiles/Halle_1/'
+output_directory = '../GeneratedOutput/Halle_1/'
 #Look at https://geo.irceline.be/sos/api/v1/timeseries/ to get updated IDs for the sensors
 # File from sensors to be parsed
 filename = "sensordata_2026_01_26.csv"
