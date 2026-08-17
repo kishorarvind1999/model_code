@@ -1,183 +1,105 @@
-# Environmental Sensor Calibration and Drift Detection
+# ENACT Sensor Processing Pipelines
 
-This repository contains the data processing pipelines developed for the ENACT environmental sensing platform. The project focuses on improving the reliability of low-cost environmental sensors through supervised calibration and reference-free drift detection.
+This repository contains the three scripts used to prepare ENACT sensor data, calibrate the sensors, and train reference-free drift detectors.
 
-## Repository Structure
+## Files
 
+| File | Purpose |
+| --- | --- |
+| `PlotOwnSensor.py` | Recovers timestamps, combines raw CSV files, calculates hourly averages, downloads Irceline reference data, and creates plots. |
+| `Calibration_pipeline.ipynb` | Trains calibration models using the hourly sensor and reference data, then evaluates transfer to other devices. |
+| `Drift_Detection_pipeline.ipynb` | Trains and evaluates reference-free drift detectors using the higher-resolution combined sensor data. |
+
+## Setup
+
+Install Python 3 and the required packages:
+
+```bash
+pip install pandas numpy matplotlib seaborn requests scikit-learn joblib torch jupyter
 ```
-.
-├── Calibration_pipeline.ipynb
-├── Drift_Detection_pipeline.ipynb
-└── README.md
+
+The scripts use paths relative to this repository. The expected directory structure is:
+
+```text
+workspace/
+├── README.md
+├── preprocessing/
+│   ├── Preprocessing.py
+├── scripts/
+│   ├── Calibration_pipeline.ipynb
+│   └── Drift_Detection_pipeline.ipynb
+├── SensingFiles/
+│   ├── Halle_1/
+│   ├── Halle_2/
+│   ├── Ukkel_1/
+│   └── Ukkel_2/
+├── results/
 ```
 
-## Calibration Pipeline
+Each device directory under `SensingFiles` can contain multiple raw CSV files.
 
-The calibration pipeline is used for sensors that have reference measurements available.
+## Usage
 
-### Supported sensors
+### 1. Preprocess all devices
 
-- O₃
-- NO₂
-- PM10
-- PM2.5
+In `Preprocessing.py`, configure the parent directories:
 
-### Overview
+```python
+input_directory = '../SensingFiles/'
+output_directory = '../PreprocessedFiles/'
+```
 
-The pipeline performs the following steps:
+Run:
 
-1. Import and preprocess raw sensor data.
-2. Synchronize timestamps.
-3. Remove invalid samples and outliers.
-4. Generate engineered features.
-5. Train multiple calibration models.
-6. Evaluate calibration performance.
-7. Test calibration transfer between devices and locations.
-8. Store metrics and predictions for later analysis.
+```bash
+python Preprocessing.py
+```
 
-### Models
+The script processes every device directory separately. Halle devices use the Sint-Pieters-Leeuw reference station, while Ukkel devices use the Uccle station. Unknown device names use Uccle by default.
 
-- Raw (uncalibrated baseline)
-- Multiple Linear Regression
-- Elastic Net
-- Random Forest
-- Gradient Boosting
-- Domain Adversarial Neural Network (DANN)
+The main outputs for each device are:
 
-### Evaluation Metrics
+```text
+PreprocessedFiles/<device>/combined_data_all_files.csv
+PreprocessedFiles/<device>/average_data_all_files.csv
+```
 
-- MAE
-- RMSE
-- R²
-- Calibration Transfer Ratio (CTR)
+- `combined_data_all_files.csv` contains the recovered, concatenated sensor data.
+- `average_data_all_files.csv` contains hourly averages and Irceline reference measurements.
 
-The pipeline supports:
+An internet connection is required when downloading Irceline data.
 
-- Source device evaluation
-- Intra-location transfer
-- Inter-location transfer
+### 2. Run sensor calibration
 
----
+Open `Calibration_pipeline.ipynb` and set:
 
-## Drift Detection Pipeline
+```python
+train_device = 'Halle_1'
+test_placement = 'middle'       # start, middle, end, or monthly
+USE_SAVED_MODELS = False       # True to reuse previously trained models
+```
 
-The drift detection pipeline monitors sensors that do not have continuous reference measurements.
+Run the notebook from top to bottom. It loads `average_data_all_files.csv` for every available device, trains on `train_device`, and evaluates calibration transfer to the other devices.
 
-### Supported sensors
+New model files are written under `../saved_models_temp/<device>/`. Review the results before copying approved models to the permanent `../saved_models/<device>/` directory or saving `../results/results_manager.pkl` from the final cell.
 
-Examples include:
+### 3. Run drift detection
 
-- PM1
-- CO
-- CO₂
-- VOC
-- Temperature
-- Humidity
-- Pressure
-- Lux
-- UVA
-- UVB
-- UVC
+Open `Drift_Detection_pipeline.ipynb` and set:
 
-### Overview
+```python
+device = 'Halle_1'
+selected_model = 'GradientBoosting'
+test_placement = 'middle'      # start, middle, end, or monthly
+skip_training = False
+```
 
-The pipeline:
+Run the notebook from top to bottom for the first device. It loads and preprocesses `combined_data_all_files.csv` for all devices, then trains and optimizes detectors for the selected device.
 
-1. Trains a regression model using healthy sensor data.
-2. Predicts each target sensor from the remaining sensors.
-3. Computes prediction residuals.
-4. Injects synthetic faults for evaluation.
-5. Applies statistical drift detection methods.
-6. Optimizes detector parameters.
-7. Reports detection performance.
-
-### Statistical Tests
-
-- Z-score
-- CUSUM
-- EWMA
-- Rolling Statistics
-
-The individual detectors are combined using a weighted voting scheme.
-
-### Evaluation Metrics
-
-- True Positive Rate (TPR)
-- False Positive Rate (FPR)
-- Detection Delay
-
----
-
-## Input Data
-
-Both pipelines expect preprocessed CSV files containing synchronized sensor measurements.
-
-Typical preprocessing includes:
-
-- Timestamp synchronization
-- Removal of invalid values
-- Missing value handling
-- Hourly averaging (calibration only)
-- Feature engineering
-
-The preprocessing stage is not included in this repository.
-
----
-
-## Outputs
-
-The calibration pipeline generates:
-
-- Trained models
-- Performance metrics
-- Calibration transfer metrics
-- Prediction results
-- Publication-quality plots
-
-The drift detection pipeline generates:
-
-- Optimized detector parameters
-- Residual statistics
-- Detection metrics
-- Performance visualizations
-
----
-
-## Dependencies
-
-Main Python packages:
-
-- pandas
-- numpy
-- scipy
-- scikit-learn
-- matplotlib
-- joblib
-- torch (for DANN)
-- tqdm
-
-Additional dependencies may be required depending on the execution environment.
-
----
-
-## Running the Pipelines
-
-Open the notebooks in Jupyter Notebook or JupyterLab.
-
-Run all cells sequentially.
-
-Configuration options (dataset paths, selected sensors, models, etc.) are located near the beginning of each notebook.
-
----
+Results accumulate in memory so they can be visualized across devices. Detector files are written under `../saved_models_noref_temp/<device>/`. Save the aggregate results only after reviewing them by enabling the save command in the final notebook cell.
 
 ## Notes
 
-- Calibration transfer experiments can be performed using any combination of source and target devices.
-- Results are stored using `ResultsManager`, allowing later aggregation and visualization without retraining the models.
-- Drift detection assumes the availability of healthy baseline data for model training and detector optimization.
-
----
-
-## Contact
-
-For questions regarding the implementation or methodology, please contact the repository maintainer.
+- Run the scripts from the repository directory so the `../` paths resolve correctly.
+- Raw data, generated plots, models, and result files are deployment artifacts and should normally remain outside Git.
+- Keep device directory names consistent, for example `Halle_1` and `Ukkel_1`, because they are used as device identifiers throughout the pipelines.

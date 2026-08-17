@@ -14,23 +14,19 @@ from datetime import datetime, timedelta
 from numpy.ma.core import indices
 from pathlib import Path
 
-# Where to find the input files
-input_directory = '../SensingFiles/Halle_2/'
-output_directory = '../GeneratedOutput/Halle_2/'
+# Place folders into the input directory for each device containing the CSV files
+input_directory = '../SensingFiles/'
+output_directory = '../GeneratedOutput/'
 #Look at https://geo.irceline.be/sos/api/v1/timeseries/ to get updated IDs for the sensors
-# File from sensors to be parsed
-filename = "sensordata_2026_01_26.csv"
-#filename = "sensordata2_2025_12_31.csv"
 
 targets = ['Ozon_value(mV)', 'NO2_value(mV)', 'PM10.0_AVG_PPM', 'PM1.0_AVG_PPM', 'PM2.5_AVG_PPM', 'CO2(ppm)', 'CO_value(mV)', 
         'BME68X_PRES(hPa)', 'BME68X_HUM(%RH)', 'BME68X_TEMP(*C)', 'BME68X_VOC(kOhm)', 'Lux', 'UVA', 'UVB', 'UVC']
 UTC_MINIMAL = 1764547200 # corresponds to 2025-12-01-00:00:00
 
-#uncomment the right station below to get the right pollutants
 #uccle (Ukkel)
-pollutants = {'Ozon_ref(mV)': '6625', 'NO2_ref(mV)': '6622', 'PM10_ref(PPM)': '6626', 'PM2.5_ref(PPM)': '6627' }
+UCCLE_POLLUTANTS = {'Ozon_ref(mV)': '6625', 'NO2_ref(mV)': '6622', 'PM10_ref(PPM)': '6626', 'PM2.5_ref(PPM)': '6627'}
 #Sint-Pieters-Leeuw (Halle)
-# pollutants = {'Ozon_ref(mV)': '6719', 'NO2_ref(mV)': '6718', 'PM10_ref(PPM)': '6626', 'PM2.5_ref(PPM)': '6627' }
+HALLE_POLLUTANTS  = {'Ozon_ref(mV)': '6719', 'NO2_ref(mV)': '6718', 'PM10_ref(PPM)': '6626', 'PM2.5_ref(PPM)': '6627'}
 """------------------------------------------------------------------------------------"""
 
 def list_files(directory):
@@ -61,6 +57,39 @@ def list_files(directory):
                 # Voeg het volledige pad toe als string (of houd het als Path object)
                 files.append(entry)
     return files
+"""------------------------------------------------------------------------------------"""
+
+def group_files_by_device(directory):
+    """Group every CSV by its first subdirectory beneath the input root."""
+    input_path = Path(directory).resolve()
+    device_files = {}
+
+    for file in list_files(input_path):
+        file = Path(file).resolve()
+        relative_path = file.relative_to(input_path)
+
+        # Expected structure: SensingFiles/<device>/<file>.csv
+        device = relative_path.parts[0] if len(relative_path.parts) > 1 else "Unknown"
+        device_files.setdefault(device, []).append(file)
+
+    for files in device_files.values():
+        files.sort()
+
+    return device_files
+"""------------------------------------------------------------------------------------"""
+
+def get_pollutants(device):
+    """Return the correct Irceline station configuration for a device."""
+    normalized_device = device.lower()
+
+    if normalized_device.startswith('halle'):
+        return HALLE_POLLUTANTS
+
+    if normalized_device.startswith(('ukkel', 'uccle')):
+        return UCCLE_POLLUTANTS
+
+    print(f"Warning: Device {device!r} is not recognized. Using Uccle reference station.")
+    return UCCLE_POLLUTANTS
 """------------------------------------------------------------------------------------"""
 
 def create_output_directories(input_directory, output_directory, input_files):
@@ -270,7 +299,7 @@ def obtain_start_stop_time(df):
     return t_start + '/' + t_end
 """------------------------------------------------------------------------------------"""
 
-def download_irceline(df):
+def download_irceline(df, pollutants):
     all_dataframes = []
     timespan = obtain_start_stop_time(df) # example"2025-12-31T00:00:00/2026-01-05T09:00:00"
     base_url = "https://geo.irceline.be/sos/api/v1/timeseries/"
@@ -454,62 +483,106 @@ def plot_avg_data(df, output_dir):
 """------------------------------------------------------------------------------------"""
 
 def main():
-    files = list_files(input_directory)
-    print(files)
-    output_directories = create_output_directories(input_directory, output_directory, files)
-    print(output_directories)    
+    input_path = Path(input_directory).resolve()
+    output_path = Path(output_directory).resolve()
+    device_files = group_files_by_device(input_path)
 
-    all_data = []
-    all_average_data = []
+    if not device_files:
+        print(f"No CSV files found under {input_path}")
+        return
 
-    for i in range(len(files)):
-        data = load_sensor_data(files[i])
-        if data is not None:
-            
-            print('Reformat date columnn and remove outliers')
-            data = reformat_data(data)
-            # store_file_csv(output_directories[i], 'date_reformated', data)
-            
-            print('Recovering missing time records')
-            time_receovered_data = recover_time(output_directories[i], files[i].name, data)
-            store_file_csv(output_directories[i], 'time_recovered', time_receovered_data)
-            
-            print('Computing averages per hour')
-            average_data = average_per_hour(time_receovered_data)
-            # store_file_csv(output_directories[i], 'averages_per_hour', average_data)
-            
-            print('Downloading corresponding timed data from Irceline')
-            ircel_data = download_irceline(average_data)
-            store_file_csv(output_directories[i], 'average_data', ircel_data)
-            
-            # # Check if the result is actually a DataFrame before appending
-            all_data.append(time_receovered_data)
-            if isinstance(ircel_data, pd.DataFrame):
-                all_average_data.append(ircel_data)
+    print(f"Found {sum(len(files) for files in device_files.values())} CSV files across {len(device_files)} devices.")
+
+    for device, files in sorted(device_files.items()):
+        print(f"\n{'=' * 70}")
+        print(f"PROCESSING DEVICE: {device} ({len(files)} files)")
+        print(f"{'=' * 70}")
+
+        device_output_directory = output_path / device
+        device_output_directory.mkdir(parents=True, exist_ok=True)
+
+        device_pollutants = get_pollutants(device)
+        all_data = []
+        all_average_data = []
+
+        for file in files:
+            relative_path = file.relative_to(input_path)
+
+            # Remove the device directory from the relative path.
+            if len(relative_path.parts) > 1:
+                relative_file_path = Path(*relative_path.parts[1:])
             else:
-                print(f"Warning: Irceline download returned {type(ircel_data)} instead of DataFrame.")
-            
-            print('Plotting data')
-            plot_data(time_receovered_data, output_directories[i])
-            plot_avg_data(ircel_data, output_directories[i])
-        print("\n================================================================\n\n")
-    
-    if len(all_average_data)>1:
-        combined_df = pd.concat(all_data, ignore_index=True)
-        average_df = pd.concat(all_average_data, ignore_index=True)
-        print("Plotting combined data from all files")
-        plot_data(combined_df, output_directory)
-        plot_avg_data(average_df, output_directory)
-        store_file_csv(output_directory, 'combined_data_all_files', combined_df)
-        store_file_csv(output_directory, 'average_data_all_files', average_df)
-    elif len(all_average_data) == 1:
-        combined_df = all_data[0]
-        average_df = all_average_data[0]
-        store_file_csv(output_directory, 'combined_data_all_files', combined_df)
-        store_file_csv(output_directory, 'average_data_all_files', average_df)
-        print("Only one file processed, no combined plot required.")
-    else:
-        print("No dataframes to combine.")
+                relative_file_path = Path(file.name)
+
+            file_output_directory = device_output_directory / relative_file_path.with_suffix('')
+            file_output_directory.mkdir(parents=True, exist_ok=True)
+
+            print(f"\nProcessing: {file}")
+
+            data = load_sensor_data(file)
+            if data is None:
+                print(f"Skipping {file.name}: loading failed.")
+                continue
+
+            print("Reformatting date column and removing outliers")
+            data = reformat_data(data)
+
+            print("Recovering missing time records")
+            time_recovered_data = recover_time(file_output_directory, file.name, data)
+            store_file_csv(file_output_directory, 'time_recovered', time_recovered_data)
+            all_data.append(time_recovered_data)
+
+            print("Computing averages per hour")
+            average_data = average_per_hour(time_recovered_data)
+
+            print(f"Downloading Irceline reference data for {device}")
+            ircel_data = download_irceline(average_data, device_pollutants)
+
+            if isinstance(ircel_data, pd.DataFrame):
+                store_file_csv(file_output_directory, 'average_data', ircel_data)
+                all_average_data.append(ircel_data)
+                plot_avg_data(ircel_data, file_output_directory)
+            else:
+                print(f"Warning: No valid Irceline data returned for {file.name}.")
+
+            print("Plotting sensor data")
+            plot_data(time_recovered_data, file_output_directory)
+            print(f"\n{'-' * 70}")
+
+        # Combine raw time-recovered data separately for each device.
+        if all_data:
+            combined_df = pd.concat(all_data, ignore_index=True)
+
+            if 'UTC_TIMESTAMP' in combined_df.columns:
+                combined_df['UTC_TIMESTAMP'] = pd.to_datetime(combined_df['UTC_TIMESTAMP'], utc=True, errors='coerce')
+                combined_df = combined_df.sort_values('UTC_TIMESTAMP').reset_index(drop=True)
+
+            store_file_csv(device_output_directory, 'combined_data_all_files', combined_df)
+
+            if len(all_data) > 1:
+                print(f"Plotting combined sensor data for {device}")
+                plot_data(combined_df, device_output_directory)
+        else:
+            print(f"No sensor data was successfully processed for {device}.")
+
+        # Combine hourly data and references separately for each device.
+        if all_average_data:
+            average_df = pd.concat(all_average_data, ignore_index=True)
+
+            if 'timestamp' in average_df.columns:
+                average_df['timestamp'] = pd.to_datetime(average_df['timestamp'], errors='coerce')
+                average_df = average_df.sort_values('timestamp').reset_index(drop=True)
+
+            store_file_csv(device_output_directory, 'average_data_all_files', average_df)
+
+            if len(all_average_data) > 1:
+                print(f"Plotting combined hourly/reference data for {device}")
+                plot_avg_data(average_df, device_output_directory)
+        else:
+            print(f"No hourly/reference data was successfully processed for {device}.")
+
+        print(f"Completed device: {device}")
+    print(f"\n{'=' * 70}\nAll devices processed. Output saved to {output_directory}\n{'=' * 70}")
 """------------------------------------------------------------------------------------"""
 
 # Dit zorgt ervoor dat de main() functie alleen draait als je dit script direct uitvoert
