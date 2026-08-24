@@ -1,48 +1,50 @@
 # ENACT Sensor Processing Pipelines
 
-This repository contains the three scripts used to prepare ENACT sensor data, calibrate the sensors, and train reference-free drift detectors.
+This repository contains the preprocessing, sensor-calibration, and reference-free drift-detection pipelines developed for the ENACT multi-modal environmental sensing platform.
 
-## Files
+## Repository Structure
 
 | File | Purpose |
 | --- | --- |
-| `PlotOwnSensor.py` | Recovers timestamps, combines raw CSV files, calculates hourly averages, downloads Irceline reference data, and creates plots. |
-| `Calibration_pipeline.ipynb` | Trains calibration models using the hourly sensor and reference data, then evaluates transfer to other devices. |
-| `Drift_Detection_pipeline.ipynb` | Trains and evaluates reference-free drift detectors using the higher-resolution combined sensor data. |
+| `PlotOwnSensor.py` | Preprocesses raw device data, reconstructs timestamps, combines acquisition files, generates hourly averages, retrieves Irceline reference measurements, and creates diagnostic plots. |
+| `Calibration_pipeline.ipynb` | Trains and evaluates supervised calibration models and calibration-transfer experiments. |
+| `Drift_Detection_pipeline.ipynb` | Trains and evaluates reference-free drift detectors using relationships between sensing modalities. |
 
 ## Setup
 
-Install Python 3 and the required packages:
+Python 3 is required.
+
+Install the main dependencies with:
 
 ```bash
-pip install pandas numpy matplotlib seaborn requests scikit-learn joblib torch jupyter
+pip install numpy pandas matplotlib scipy requests scikit-learn joblib torch jupyter networkx
 ```
 
-The scripts use paths relative to this repository. The expected directory structure is:
+A typical directory structure is:
 
 ```text
 workspace/
-├── README.md
-├── preprocessing/
-│   ├── Preprocessing.py
-├── scripts/
-│   ├── Calibration_pipeline.ipynb
-│   └── Drift_Detection_pipeline.ipynb
+├── PlotOwnSensor.py
+├── Calibration_pipeline.ipynb
+├── Drift_Detection_pipeline.ipynb
 ├── SensingFiles/
 │   ├── Halle_1/
 │   ├── Halle_2/
 │   ├── Ukkel_1/
-│   └── Ukkel_2/
-├── results/
+│   ├── Ukkel_2/
+│   └── Ukkel_3/
+├── PreprocessedFiles/
+├── saved_models/
+└── results/
 ```
 
-Each device directory under `SensingFiles` can contain multiple raw CSV files.
+Each directory under `SensingFiles` may contain multiple raw CSV files collected during separate deployment periods.
 
-## Usage
+## 1. Data Preprocessing
 
-### 1. Preprocess all devices
+`PlotOwnSensor.py` converts the raw device files into datasets suitable for calibration and drift detection.
 
-In `Preprocessing.py`, configure the parent directories:
+Configure the input and output directories:
 
 ```python
 input_directory = '../SensingFiles/'
@@ -52,10 +54,12 @@ output_directory = '../PreprocessedFiles/'
 Run:
 
 ```bash
-python Preprocessing.py
+python PlotOwnSensor.py
 ```
 
-The script processes every device directory separately. Halle devices use the Sint-Pieters-Leeuw reference station, while Ukkel devices use the Uccle station. Unknown device names use Uccle by default.
+For each device, the preprocessing pipeline loads and combines the raw CSV files, reconstructs and corrects UTC timestamps, orders measurements chronologically, performs basic cleaning of invalid sensor values, retains the high-resolution measurements for drift detection, calculates hourly averages for calibration, retrieves corresponding regulatory reference measurements from Irceline, and generates diagnostic plots.
+
+Reference stations are selected according to deployment location. Halle devices use the corresponding Sint-Pieters-Leeuw reference station, while Ukkel devices use the Uccle reference station.
 
 The main outputs for each device are:
 
@@ -64,42 +68,52 @@ PreprocessedFiles/<device>/combined_data_all_files.csv
 PreprocessedFiles/<device>/average_data_all_files.csv
 ```
 
-- `combined_data_all_files.csv` contains the recovered, concatenated sensor data.
-- `average_data_all_files.csv` contains hourly averages and Irceline reference measurements.
+`combined_data_all_files.csv` contains the concatenated high-resolution sensor measurements and is used by the drift-detection pipeline.
 
-An internet connection is required when downloading Irceline data.
+`average_data_all_files.csv` contains hourly-averaged sensor measurements together with the available Irceline reference measurements and is used by the calibration pipeline.
 
-### 2. Run sensor calibration
+An internet connection is required when downloading Irceline reference data.
 
-Open `Calibration_pipeline.ipynb` and set:
+## 2. Sensor Calibration
 
-```python
-train_device = 'Halle_1'
-test_placement = 'middle'       # start, middle, end, or monthly
-USE_SAVED_MODELS = False       # True to reuse previously trained models
-```
+Open `Calibration_pipeline.ipynb` and run the notebook from top to bottom after preprocessing has been completed.
 
-Run the notebook from top to bottom. It loads `average_data_all_files.csv` for every available device, trains on `train_device`, and evaluates calibration transfer to the other devices.
+The calibration pipeline uses the hourly datasets to train supervised calibration models for pollutants with available regulatory reference measurements. The implemented models include Multiple Linear Regression, Elastic Net, Random Forest, Gradient Boosting, and Domain Adversarial Neural Networks.
 
-New model files are written under `../saved_models_temp/<device>/`. Review the results before copying approved models to the permanent `../saved_models/<device>/` directory or saving `../results/results_manager.pkl` from the final cell.
+The notebook evaluates both source-domain calibration accuracy and model transferability between devices and deployment locations. It also provides utilities for aggregating results and generating comparison plots.
 
-### 3. Run drift detection
+Trained models and evaluation results can be stored under the configured model and results directories.
 
-Open `Drift_Detection_pipeline.ipynb` and set:
+## 3. Reference-Free Drift Detection
 
-```python
-device = 'Halle_1'
-selected_model = 'GradientBoosting'
-test_placement = 'middle'      # start, middle, end, or monthly
-skip_training = False
-```
+Open `Drift_Detection_pipeline.ipynb` and run the notebook after the high-resolution datasets have been generated.
 
-Run the notebook from top to bottom for the first device. It loads and preprocesses `combined_data_all_files.csv` for all devices, then trains and optimizes detectors for the selected device.
+For each target sensor, a regression model estimates its expected measurement using the remaining available sensing channels. The difference between the measured and predicted values forms a residual representing the consistency of the target sensor with the relationships learned during healthy operation.
 
-Results accumulate in memory so they can be visualized across devices. Detector files are written under `../saved_models_noref_temp/<device>/`. Save the aggregate results only after reviewing them by enabling the save command in the final notebook cell.
+The residuals are monitored using Z-score thresholding, CUSUM, EWMA, and rolling-mean monitoring. The detector parameters and weighted ensemble are optimized independently for each target sensor.
+
+The notebook supports prediction-model training, synthetic fault injection, detector optimization, held-out evaluation, aggregation across devices, and visualization of sensor-level and system-wide detection performance.
+
+Trained detector models and evaluation results can be saved under the configured output directories.
+
+## Outputs
+
+Depending on the selected experiments, the pipelines can generate cleaned and concatenated sensor datasets, hourly sensor and reference datasets, trained calibration models, trained drift-detection models, aggregated evaluation metrics, and analysis figures.
+
+Generated datasets, temporary model files, figures, and result objects should normally remain outside the source repository unless intentionally included as release artifacts.
 
 ## Notes
 
-- Run the scripts from the repository directory so the `../` paths resolve correctly.
-- Raw data, generated plots, models, and result files are deployment artifacts and should normally remain outside Git.
-- Keep device directory names consistent, for example `Halle_1` and `Ukkel_1`, because they are used as device identifiers throughout the pipelines.
+- Keep device directory names consistent because they are used as identifiers throughout the pipelines. 
+- Run preprocessing before either notebook. 
+- Missing sensing channels are handled on a per-device basis rather than synthetically reconstructed. 
+- Irceline reference retrieval requires an internet connection. 
+- Model and result paths can be changed in the configuration cells of the corresponding notebooks.
+
+## Data Availability
+
+The raw and processed ENACT datasets are distributed separately from this code repository.
+
+Regulatory reference measurements used by the calibration pipeline are obtained from Irceline, the Belgian Interregional Environment Agency.
+
+Publication and dataset links will be added following release.

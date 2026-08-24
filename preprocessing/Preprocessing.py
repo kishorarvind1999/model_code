@@ -15,7 +15,7 @@ from numpy.ma.core import indices
 from pathlib import Path
 
 # Place folders into the input directory for each device containing the CSV files
-input_directory = '../SensingFiles/'
+input_directory = '../SensingFiles/Halle_2'
 output_directory = '../GeneratedOutput/'
 #Look at https://geo.irceline.be/sos/api/v1/timeseries/ to get updated IDs for the sensors
 
@@ -533,7 +533,9 @@ def main():
             all_data.append(time_recovered_data)
 
             print("Computing averages per hour")
+            print(f"Length of time_recovered_data: {len(time_recovered_data)}")
             average_data = average_per_hour(time_recovered_data)
+            print(f"Length of average_data: {len(average_data)}")
 
             print(f"Downloading Irceline reference data for {device}")
             ircel_data = download_irceline(average_data, device_pollutants)
